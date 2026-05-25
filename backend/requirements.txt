@@ -1,0 +1,10 @@
+fastapi==0.128.0
+uvicorn==0.40.0
+numpy==2.2.6
+pandas==2.3.1
+yfinance==1.2.0
+scipy==1.16.0
+scikit-learn==1.7.1
+xgboost==3.2.0
+hmmlearn==0.3.3
+arch==8.0.0

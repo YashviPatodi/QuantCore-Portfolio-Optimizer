@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+*.egg
+.env
+venv/
+env/
+
+# Node.js
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Debug/test files
+debug_results.txt
+find_nans.py
+debug_allocation.py
+debug_validation.py
+repro_test.py
+backend/debug_prices.py
+backend/diag_optimizer.py
+backend/test_api.py
+backend/test_fix.py
+backend/verify_fix.py
