@@ -8,7 +8,7 @@ import Growth from './sections/Growth.jsx';
 import Month from './sections/Month.jsx';
 import Signals from './sections/Signals.jsx';
 import Models from './sections/Models.jsx';
-import Limits, {Footer} from './sections/Limits.jsx';
+import {Footer} from './sections/Footer.jsx';
 
 export const REPO = 'https://github.com/YashviPatodi/QuantCore-Portfolio-Optimizer';
 const base = import.meta.env.BASE_URL;
@@ -69,7 +69,6 @@ export default function App() {
       <TopNavItem label="One month" href="#month" />
       <TopNavItem label="Signals" href="#signals" />
       <TopNavItem label="Models" href="#models" />
-      <TopNavItem label="Limits" href="#limits" />
     </TopNav>
   );
   const loading = {failed, onRetry: fetchData};
@@ -81,7 +80,6 @@ export default function App() {
         <Month test={test} at={at} setAt={setAt} rules={rules} {...loading} />
         <Signals test={test} at={at} setAt={setAt} {...loading} />
         <Models data={data} {...loading} />
-        <Limits test={test} />
       </AppShell>
       <Footer />
     </>
