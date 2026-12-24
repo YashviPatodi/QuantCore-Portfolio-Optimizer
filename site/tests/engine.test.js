@@ -93,11 +93,10 @@ test('signals match generate_signals', () => {
   }
 });
 
-test('model tilts match adjust_weights, and the market regime changes nothing', () => {
+test('model tilts match adjust_weights in every regime', () => {
   const base = [0.4, 0.3, 0.2, 0.1];
-  for (const {p, vol, regime, want} of parity.adjust) {
-    tilt(base, p, vol, regime).forEach((w, i) => expect(Math.abs(w - want[i])).toBeLessThan(0.000051));
-    expect(tilt(base, p, vol, regime).map(w => w.toFixed(12))).toEqual(tilt(base, p, vol, 'Bull').map(w => w.toFixed(12)));
+  for (const {p, ok, vol, regime, want} of parity.adjust) {
+    tilt(base, p, ok, vol, regime).forEach((w, i) => expect(Math.abs(w - want[i])).toBeLessThan(0.000051));
   }
 });
 
@@ -106,4 +105,6 @@ test('the snapshot is complete', () => {
   for (const g of growth) { expect(g).toHaveLength(dates.length); expect(Math.min(...g)).toBeGreaterThan(0); }
   expect(models.months).toHaveLength(107);
   for (const a of models.assets) expect(a).toHaveLength(107);
+  expect(models.regimes).toHaveLength(107);
+  for (const r of models.regimes) expect(['Bull', 'Bear', 'HighVol']).toContain(r);
 });

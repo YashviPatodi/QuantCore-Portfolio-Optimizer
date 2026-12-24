@@ -23,10 +23,22 @@ export function signal(closes, weight) {
 
 export const volBand = forecast => (forecast < 20 ? 'Low' : forecast < 40 ? 'Medium' : 'High');
 
-/** Tilt weights by the models' opinions, then scale back to a total of one. */
-export function tilt(weights, chancesUp, bands, regime) {
-  const market = regime === 'Bear' ? 0.9 : regime === 'HighVol' ? 0.95 : 1;
-  const raw = weights.map((w, i) => w * (chancesUp[i] > 0.6 ? 1.2 : chancesUp[i] < 0.4 ? 0.8 : 1) * (bands[i] === 'High' ? 0.9 : 1) * market);
-  const total = raw.reduce((s, v) => s + v, 0);
-  return raw.map(v => v / total);
+export const LIMIT = 0.4;
+export const EXPOSURE = {Bull: 1, HighVol: 0.95, Bear: 0.9};
+
+/**
+ * Tilt weights by the models' opinions, keeping each holding within the limit, then invest only as
+ * much as the market regime allows. The result adds up to the invested share; the rest is cash.
+ */
+export function tilt(weights, chancesUp, trusted, bands, regime) {
+  let w = weights.map((v, i) => v * (!trusted[i] ? 1 : chancesUp[i] > 0.6 ? 1.2 : chancesUp[i] < 0.4 ? 0.8 : 1) * (bands[i] === 'High' ? 0.9 : 1));
+  const total = w.reduce((s, v) => s + v, 0);
+  w = w.map(v => v / total);
+  for (let k = 0; k < w.length && Math.max(...w) > LIMIT + 1e-12; k += 1) {
+    const free = w.filter(v => v < LIMIT);
+    const room = 1 - LIMIT * (w.length - free.length);
+    const open = free.reduce((s, v) => s + v, 0);
+    w = w.map(v => (v >= LIMIT ? LIMIT : (open > 0 ? v / open : 1 / free.length) * room));
+  }
+  return w.map(v => v * (EXPOSURE[regime] ?? 1));
 }

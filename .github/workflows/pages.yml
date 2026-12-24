@@ -1,5 +1,5 @@
 name: Website
-# Reruns the Python optimizer on the committed prices, checks the browser port
+# Tests the Python engine, reruns the optimizer on the committed prices, checks the browser port
 # against it, then publishes site/ to GitHub Pages.
 on:
   push:
@@ -29,7 +29,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
-      - run: pip install numpy==2.2.6 pandas==2.3.1 scipy==1.16.0 scikit-learn==1.7.1 xgboost==3.2.0 hmmlearn==0.3.3 arch==8.0.0 yfinance==1.2.0
+      - run: pip install -r backend/requirements.txt pytest
+      - run: python -m pytest -q
+        working-directory: backend
       - run: npm ci
         working-directory: site
       - run: npm run parity

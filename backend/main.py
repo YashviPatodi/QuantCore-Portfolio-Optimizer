@@ -52,19 +52,27 @@ async def analyze_portfolio(request: AnalysisRequest):
 # and served as static files. The SPA catch-all ensures client-side routing works.
 FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
 
-if os.path.isdir(FRONTEND_DIR):
+def serve_site(app, folder):
+    """Serve the built frontend, and nothing outside its folder."""
+    folder = os.path.realpath(folder)
+    index = os.path.join(folder, "index.html")
+
     # Serve static assets (JS, CSS, images, etc.)
-    app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND_DIR, "assets")), name="static-assets")
-    
+    app.mount("/assets", StaticFiles(directory=os.path.join(folder, "assets")), name="static-assets")
+
     # Serve other static files at root level (favicon, vite.svg, etc.)
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
         """SPA catch-all: serve index.html for any non-API route."""
-        file_path = os.path.join(FRONTEND_DIR, full_path)
-        if full_path and os.path.isfile(file_path):
+        file_path = os.path.realpath(os.path.join(folder, full_path))
+        if file_path.startswith(folder + os.sep) and os.path.isfile(file_path):
             return FileResponse(file_path)
         # Fall back to index.html for client-side routing
-        return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+        return FileResponse(index)
+
+
+if os.path.isdir(FRONTEND_DIR):
+    serve_site(app, FRONTEND_DIR)
 else:
     # Local development — frontend served by Vite dev server
     @app.get("/")

@@ -15,10 +15,18 @@ warnings.filterwarnings("ignore")
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import TimeSeriesSplit
-from sklearn.preprocessing import StandardScaler
 import xgboost as xgb
 from hmmlearn.hmm import GaussianHMM
 from arch import arch_model
+
+MAX_WEIGHT = 0.40
+# Share of the portfolio to keep invested in each market regime. The rest is cash.
+EXPOSURE = {"Bull": 1.0, "HighVol": 0.95, "Bear": 0.90}
+
+
+def holding_limit(num_assets: int) -> float:
+    """Most that one asset may hold. Below three assets a 40% limit cannot add up to 100%."""
+    return MAX_WEIGHT if num_assets * MAX_WEIGHT >= 1 else 1.0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -75,13 +83,33 @@ def build_features(prices: pd.Series, volume: pd.Series = None) -> pd.DataFrame:
 # MODULE 1 – XGBOOST DIRECTIONAL CLASSIFIER
 # ─────────────────────────────────────────────────────────────────────────────
 
+NO_SIGNAL = {
+    "p_up": 0.5, "direction": "NEUTRAL", "confidence": "low", "feature_importance": {},
+    "validation_accuracy": None, "baseline_accuracy": None, "beats_baseline": False,
+}
+
+
+def _new_classifier():
+    return xgb.XGBClassifier(
+        n_estimators=200,
+        max_depth=4,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        eval_metric="logloss",
+        verbosity=0,
+        n_jobs=-1,
+    )
+
+
 def xgb_direction_signal(prices: pd.Series, ticker: str) -> dict:
     """
     Trains an XGBoost binary classifier to predict next-day return direction.
 
     Target:  y_t = 1  if  r_{t+1} > 0  else  0
-    Split:   TimeSeriesSplit(n_splits=5) – no shuffling
-    Output:  P(up) for the most recent observation
+    Check:   TimeSeriesSplit(n_splits=5), always scored on days after the training days,
+             against a baseline that says "up" every day
+    Output:  P(up) for the most recent observation, from a model trained on every known day
     """
     try:
         features = build_features(prices)
@@ -93,36 +121,24 @@ def xgb_direction_signal(prices: pd.Series, ticker: str) -> dict:
         features = features.reindex(target.index)
 
         if len(features) < 50:
-            return {"p_up": 0.5, "direction": "NEUTRAL", "confidence": "low", "feature_importance": {}}
+            return dict(NO_SIGNAL)
 
         X = features.values[:-1]   # drop last row (no target for it)
         y = target.values[:-1]
         X_latest = features.values[-1].reshape(1, -1)
 
-        # ── TimeSeriesSplit training ───────────────────────────────────────
-        tscv = TimeSeriesSplit(n_splits=5)
-        model = xgb.XGBClassifier(
-            n_estimators=200,
-            max_depth=4,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            use_label_encoder=False,
-            eval_metric="logloss",
-            verbosity=0,
-            n_jobs=-1,
-        )
+        # ── Out-of-sample check ────────────────────────────────────────────
+        hits, ups = [], []
+        for train_idx, test_idx in TimeSeriesSplit(n_splits=5).split(X):
+            guess = _new_classifier().fit(X[train_idx], y[train_idx]).predict(X[test_idx])
+            hits.extend(guess == y[test_idx])
+            ups.extend(y[test_idx] == 1)
+        accuracy, baseline = float(np.mean(hits)), float(np.mean(ups))
 
-        # Train on final split (most temporally recent)
-        train_idx, _ = list(tscv.split(X))[-1]
-        X_train, y_train = X[train_idx], y[train_idx]
-
-        scaler = StandardScaler()
-        X_train_sc = scaler.fit_transform(X_train)
-        X_latest_sc = scaler.transform(X_latest)
-
-        model.fit(X_train_sc, y_train)
-        p_up = float(model.predict_proba(X_latest_sc)[0][1])
+        # ── Forecast: train on every day whose outcome is known ────────────
+        model = _new_classifier()
+        model.fit(X, y)
+        p_up = float(model.predict_proba(X_latest)[0][1])
 
         # ── Direction signal ───────────────────────────────────────────────
         if p_up > 0.6:
@@ -142,42 +158,40 @@ def xgb_direction_signal(prices: pd.Series, ticker: str) -> dict:
             "direction": direction,
             "confidence": confidence,
             "feature_importance": importance,
+            "validation_accuracy": round(accuracy, 4),
+            "baseline_accuracy": round(baseline, 4),
+            "beats_baseline": bool(accuracy > baseline),
         }
 
     except Exception as e:
         print(f"[XGBoost] Error for {ticker}: {e}")
-        return {"p_up": 0.5, "direction": "NEUTRAL", "confidence": "low", "feature_importance": {}}
+        return dict(NO_SIGNAL)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MODULE 2 – HIDDEN MARKOV MODEL REGIME DETECTION
 # ─────────────────────────────────────────────────────────────────────────────
 
+UNKNOWN_REGIME = {"current_regime": "UNKNOWN", "regime_sequence": [], "state_stats": {}}
+
+
 def detect_regime(returns: pd.Series) -> dict:
     """
     Fits a 3-state Gaussian HMM on the return series.
 
-    States are labelled post-hoc by mean return:
-        Highest mean  → Bull
-        Lowest mean   → Bear
-        Middle        → HighVol (typically characterised by |returns| spikes)
+    States are labelled post-hoc:
+        Highest volatility           → HighVol
+        Higher mean of the other two → Bull
+        Lower mean of the other two  → Bear
 
-    Returns the current (most recent) regime and the full state sequence.
+    Returns the current (most recent) regime, the last 60 days of regimes and
+    per-state statistics. Says UNKNOWN when there is too little data to fit.
     """
     try:
-        obs = returns.values.reshape(-1, 1)
+        obs = returns.values.reshape(-1, 1) * 100  # percentage returns, for numerical stability
 
         if len(obs) < 30:
-            # Fallback: volatility-based regime for very short series
-            vol = float(obs.std())
-            med_vol = float(np.median(np.abs(obs)))
-            if obs.mean() > med_vol:
-                regime_fb = "Bull"
-            elif obs.mean() < -med_vol:
-                regime_fb = "Bear"
-            else:
-                regime_fb = "HighVol"
-            return {"current_regime": regime_fb, "regime_sequence": [], "state_stats": {}}
+            return dict(UNKNOWN_REGIME)
 
         model = GaussianHMM(
             n_components=3,
@@ -188,31 +202,27 @@ def detect_regime(returns: pd.Series) -> dict:
         model.fit(obs)
         states = model.predict(obs)
 
-        # ── Label states by mean return ────────────────────────────────────
-        state_means = {s: float(obs[states == s].mean()) for s in range(3)}
-        sorted_states = sorted(state_means, key=state_means.get)
+        # ── Mean and volatility of each state ──────────────────────────────
+        # A state the most likely path hardly visits falls back on its fitted values.
+        means, vols = {}, {}
+        for s in range(3):
+            days = obs[states == s]
+            means[s] = float(days.mean()) if len(days) else float(model.means_[s, 0])
+            vols[s] = float(days.std()) if len(days) > 1 else float(np.sqrt(model.covars_[s].item()))
 
-        label_map = {
-            sorted_states[0]: "Bear",     # lowest mean return
-            sorted_states[2]: "Bull",     # highest mean return
-            sorted_states[1]: "HighVol",  # middle (transition / noisy regime)
-        }
+        roughest = max(vols, key=vols.get)
+        bear, bull = sorted((s for s in range(3) if s != roughest), key=means.get)
+        label_map = {roughest: "HighVol", bear: "Bear", bull: "Bull"}
         labelled = [label_map[s] for s in states]
 
-        # ── Per-state statistics ───────────────────────────────────────────
-        state_stats = {}
-        for raw_s, label in label_map.items():
-            mask = states == raw_s
-            s_returns = obs[mask].flatten()
-            
-            mean_val = float(s_returns.mean()) if len(s_returns) > 0 else 0.0
-            std_val = float(s_returns.std()) if len(s_returns) > 1 else 0.0
-            
-            state_stats[label] = {
-                "mean_return": 0.0 if np.isnan(mean_val) else round(mean_val * 252 * 100, 2),
-                "volatility": 0.0 if np.isnan(std_val) else round(std_val * np.sqrt(252) * 100, 2),
-                "proportion": round(float(mask.mean()) * 100, 1),
+        state_stats = {
+            label: {
+                "mean_return": round(means[s] * 252, 2),
+                "volatility": round(vols[s] * np.sqrt(252), 2),
+                "proportion": round(float((states == s).mean()) * 100, 1),
             }
+            for s, label in label_map.items()
+        }
 
         return {
             "current_regime": labelled[-1],
@@ -221,26 +231,8 @@ def detect_regime(returns: pd.Series) -> dict:
         }
 
     except Exception as e:
-        # Fallback: simple rolling-volatility regime
-        print(f"[HMM] Falling back to vol-clustering: {e}")
-        try:
-            roll_vol = pd.Series(returns.values).rolling(20).std().dropna()
-            current_vol = float(roll_vol.iloc[-1])
-            low_q  = float(roll_vol.quantile(0.33))
-            high_q = float(roll_vol.quantile(0.67))
-            if current_vol < low_q:
-                fb_regime = "Bull"
-            elif current_vol > high_q:
-                fb_regime = "HighVol"
-            else:
-                fb_regime = "Bear"
-            return {"current_regime": fb_regime, "regime_sequence": [], "state_stats": {}}
-        except:
-            return {"current_regime": "UNKNOWN", "regime_sequence": [], "state_stats": {}}
-
-    except Exception as e:
         print(f"[HMM] Regime detection error: {e}")
-        return {"current_regime": "UNKNOWN", "regime_sequence": [], "state_stats": {}}
+        return dict(UNKNOWN_REGIME)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -310,6 +302,21 @@ def garch_vol_forecast(returns: pd.Series, ticker: str, horizon: int = 10) -> di
 # ML WEIGHT ADJUSTMENT
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _apply_limit(weights: np.ndarray, limit: float) -> np.ndarray:
+    """Trim anything over the limit and share the excess among the other holdings, by size."""
+    for _ in range(len(weights)):
+        over = weights >= limit
+        if weights.max() <= limit + 1e-12:
+            break
+        room = 1 - limit * over.sum()
+        others = weights[~over]
+        # If nothing else is held, the excess is spread evenly
+        shares = others / others.sum() if others.sum() > 0 else np.ones(len(others)) / len(others)
+        weights = np.where(over, limit, 0.0)
+        weights[~over] = shares * room
+    return weights
+
+
 def adjust_weights(
     tickers: list,
     base_weights: np.ndarray,
@@ -318,21 +325,24 @@ def adjust_weights(
     regime: str,
 ) -> list:
     """
-    Adjusts MPT optimizer weights using ML signals:
+    Adjusts MPT optimizer weights using ML signals.
 
-    Rules:
-      - P(up) > 0.6  →  multiplier = 1.20  (increase allocation 20%)
-      - P(up) < 0.4  →  multiplier = 0.80  (reduce allocation 20%)
-      - High vol regime  →  further reduce all weights by 10%
-      - High GARCH forecast for individual asset  →  reduce that asset another 10%
+    Between assets (the total stays the same, and no asset passes the holding limit):
+      - P(up) > 0.6  →  multiplier = 1.20
+      - P(up) < 0.4  →  multiplier = 0.80
+        Both only when the model beat the "always up" baseline out of sample
+      - High GARCH forecast for an asset  →  multiplier = 0.90
 
-    Weights are renormalized to sum = 1.0 after adjustment.
+    Across the whole portfolio:
+      - The market regime sets how much stays invested: Bull 100%, HighVol 95%, Bear 90%
+
+    The weights sum to the invested share. Whatever is missing from 1.0 is cash.
     """
     multipliers = np.ones(len(tickers))
 
     for i, ticker in enumerate(tickers):
         sig = xgb_signals.get(ticker, {})
-        p_up = sig.get("p_up", 0.5)
+        p_up = sig.get("p_up", 0.5) if sig.get("beats_baseline") else 0.5
 
         if p_up > 0.6:
             multipliers[i] *= 1.20
@@ -344,20 +354,10 @@ def adjust_weights(
         if garch.get("vol_regime") == "High":
             multipliers[i] *= 0.90
 
-    # Regime adjustment
-    if regime == "Bear":
-        multipliers *= 0.90   # reduce overall exposure in bear regime
-    elif regime == "HighVol":
-        multipliers *= 0.95
+    adjusted = np.asarray(base_weights, dtype=float) * multipliers
+    adjusted = _apply_limit(adjusted / adjusted.sum(), holding_limit(len(tickers)))
 
-    adjusted = base_weights * multipliers
-    total = adjusted.sum()
-    if total > 0:
-        adjusted = adjusted / total
-    else:
-        adjusted = base_weights
-
-    return adjusted.round(4).tolist()
+    return (adjusted * EXPOSURE.get(regime, 1.0)).round(4).tolist()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -395,7 +395,7 @@ def run_ml_analysis(tickers: list, price_data: pd.DataFrame, returns_data: pd.Da
     regime_data = detect_regime(portfolio_returns)
     current_regime = regime_data["current_regime"]
 
-    # ML-adjusted weights
+    # ML-adjusted weights. They sum to the invested share for this regime.
     ml_weights = adjust_weights(tickers, base_weights, xgb_signals, garch_forecasts, current_regime)
 
     print(f"[ML] Regime: {current_regime} | Done.")
@@ -405,4 +405,5 @@ def run_ml_analysis(tickers: list, price_data: pd.DataFrame, returns_data: pd.Da
         "garch_forecasts": garch_forecasts,
         "regime": regime_data,
         "ml_adjusted_weights": ml_weights,
+        "cash_weight": round(max(0.0, 1 - EXPOSURE.get(current_regime, 1.0)), 4),
     }

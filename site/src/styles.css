@@ -71,6 +71,7 @@ section:focus { outline: none; }
 .big { font-size: clamp(1.875rem, 3.4vw, 2.75rem); line-height: 1.1; letter-spacing: -.02em; margin: 4px 0 12px; color: #f7c948; }
 .bins { width: 100%; min-width: 520px; table-layout: fixed; font-size: .9375rem; text-align: center; } .bins caption { text-align: left; font-weight: 600; padding-bottom: 12px; } .bins th { text-align: left; font-weight: 500; } .bins td { padding: 5px 2px; }
 .bin-bars td { height: 150px; vertical-align: bottom; padding: 0 5px; border-bottom: 1px solid #fff; } .bin-bars td:first-child { border: 0; } .bin-bars i { display: block; background: #f7c948; }
+.errors dt span { color: var(--quiet); margin-left: 6px; }
 .errors dd i { background: #c79aa6; } .errors .ours i { background: #f7c948; } .errors { gap: 14px; }
 .prose p + p { margin-top: 14px; } .model-sum { border-top: 1px solid #85495b; padding-top: 32px; font-size: 1.25rem; line-height: 1.5; max-width: 40em; }
 .limits { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 36px 56px; margin: 0; } .limits dt { font-weight: 700; margin-bottom: 6px; font-size: 1.0625rem; } .limits dd { margin: 0; line-height: 1.55; color: var(--quiet); }

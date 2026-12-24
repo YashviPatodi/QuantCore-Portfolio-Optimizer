@@ -14,6 +14,7 @@ import CorrelationHeatmap from './components/CorrelationHeatmap';
 import PortfolioTracker from './components/PortfolioTracker';
 
 const API_BASE = import.meta.env.DEV ? '/api' : '';
+const REGIME_NAMES = { Bull: 'Bull', Bear: 'Bear', HighVol: 'High volatility' };
 
 /* ─── Custom Tooltip Components ───────────────────────────────────── */
 
@@ -140,7 +141,7 @@ const HighFidelityHero = ({ stats }) => {
     );
 };
 
-const HighFidelityMLCard = ({ ticker, mlData }) => {
+const HighFidelityMLCard = ({ ticker, mlData, baseWeight, mlWeight }) => {
     const xgb = mlData.xgb_signals?.[ticker] || {};
     const garch = mlData.garch_forecasts?.[ticker] || {};
     const pUp = xgb.p_up ?? 0.5;
@@ -174,6 +175,11 @@ const HighFidelityMLCard = ({ ticker, mlData }) => {
                     <span>Neutral</span>
                     <span>Buy &gt;60%</span>
                 </div>
+                {xgb.validation_accuracy != null && (
+                    <p style={{ fontSize: '11px', lineHeight: 1.5, color: '#94a3b8', marginTop: '12px' }}>
+                        Right {(xgb.validation_accuracy * 100).toFixed(1)}% of the time on days it had not seen. Always saying up: {(xgb.baseline_accuracy * 100).toFixed(1)}%. {xgb.beats_baseline ? 'Used in the weights.' : 'Not used in the weights.'}
+                    </p>
+                )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '32px' }}>
@@ -193,16 +199,16 @@ const HighFidelityMLCard = ({ ticker, mlData }) => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                         <span style={{ fontSize: '9px', color: '#475569', minWidth: '70px', fontWeight: 700 }}>MPT Base</span>
                         <div style={{ flex: 1, height: '4px', background: 'rgba(255,255,255,0.05)', position: 'relative' }}>
-                            <div style={{ width: '100%', height: '100%', background: '#1e293b' }} />
+                            <div style={{ width: `${baseWeight * 100}%`, height: '100%', background: '#64748b' }} />
                         </div>
-                        <span style={{ fontSize: '9px', color: '#475569', fontWeight: 700 }}>0.0%</span>
+                        <span style={{ fontSize: '9px', color: '#94a3b8', fontWeight: 700 }}>{(baseWeight * 100).toFixed(1)}%</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                         <span style={{ fontSize: '9px', color: '#64748b', minWidth: '70px', fontWeight: 700 }}>ML Adjusted</span>
                         <div style={{ flex: 1, height: '4px', background: 'rgba(255,255,255,0.05)', position: 'relative' }}>
-                            <div style={{ width: '100%', height: '100%', background: '#00f2ff' }} />
+                            <div style={{ width: `${mlWeight * 100}%`, height: '100%', background: '#00f2ff' }} />
                         </div>
-                        <span style={{ fontSize: '9px', color: '#00f2ff', fontWeight: 900 }}>0.0%</span>
+                        <span style={{ fontSize: '9px', color: '#00f2ff', fontWeight: 900 }}>{(mlWeight * 100).toFixed(1)}%</span>
                     </div>
                 </div>
             </div>
@@ -446,6 +452,7 @@ const AppMain = () => {
                             </button>
                         </div>
                         {error && <div style={{ marginTop: '16px', padding: '16px 20px', background: 'rgba(244,63,94,0.08)', border: '1px solid rgba(244,63,94,0.25)', borderRadius: '8px', color: '#f43f5e', fontSize: '13px' }}>{error}</div>}
+                        {data?.notes?.map(note => <div key={note} role="status" style={{ marginTop: '16px', padding: '16px 20px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: '8px', color: '#fbbf24', fontSize: '13px' }}>{note}</div>)}
                     </div>
 
                     {data && (
@@ -515,10 +522,13 @@ const AppMain = () => {
                                             <div style={{ color: '#00f2ff' }}><Binary size={24} /></div>
                                             <h3 style={{ fontSize: '32px', fontWeight: 900, letterSpacing: '-0.02em' }}>ML Predictive Intelligence</h3>
                                         </div>
+                                        <p style={{ fontSize: '14px', lineHeight: 1.6, color: '#94a3b8', marginTop: '12px' }}>
+                                            Market regime: <strong style={{ color: '#fff' }}>{REGIME_NAMES[data.ml_predictions.regime?.current_regime] || 'Unknown'}</strong>. The ML-adjusted portfolio keeps {((data.ml_predictions.cash_weight ?? 0) * 100).toFixed(0)}% in cash.
+                                        </p>
                                     </div>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: '24px' }}>
-                                        {data.tickers.map(ticker => (
-                                            <HighFidelityMLCard key={ticker} ticker={ticker} mlData={data.ml_predictions} />
+                                        {data.tickers.map((ticker, i) => (
+                                            <HighFidelityMLCard key={ticker} ticker={ticker} mlData={data.ml_predictions} baseWeight={data.max_sharpe?.weights?.[i] ?? 0} mlWeight={data.ml_predictions.ml_adjusted_weights?.[i] ?? 0} />
                                         ))}
                                     </div>
                                 </div>

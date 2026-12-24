@@ -17,12 +17,13 @@ export function moments(growth, end, window) {
   return {mean: mean.map(m => m * YEAR), cov};
 }
 
-/** Buy `w` at the close of day `start` and leave it until day `end`: daily returns. */
-export function hold(growth, w, start, end) {
+/** Buy `w` at the close of day `start` and leave it until day `end`: daily returns. Anything uninvested earns `safe` a year. */
+export function hold(growth, w, start, end, safe = 0) {
+  const cash = Math.max(0, 1 - w.reduce((s, v) => s + v, 0));
   const out = [];
   let before = 1;
   for (let d = start + 1; d <= end; d += 1) {
-    let value = 0;
+    let value = cash * (1 + safe / YEAR) ** (d - start);
     for (let i = 0; i < w.length; i += 1) value += w[i] * (growth[i][d] / growth[i][start]);
     out.push(value / before - 1);
     before = value;

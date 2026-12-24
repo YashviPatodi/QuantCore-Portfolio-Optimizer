@@ -5,23 +5,28 @@ import {n, num, pct} from '../words.js';
 import {Section, Waiting} from './Shared.jsx';
 
 const BINS = [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]];
+const MOOD = {Bull: 'Bull', Bear: 'Bear', HighVol: 'High volatility'};
 const mean = xs => xs.reduce((s, v) => s + v, 0) / xs.length;
 
 export default function Models({data, ...loading}) {
   const facts = useMemo(() => {
     if (!data) return null;
-    const {months, assets} = data.models;
+    const {months, assets, regimes} = data.models;
     const calls = assets.flat();
     const right = mean(calls.map(([p, next]) => Number((p > 0.5) === (next > 0))));
     const up = mean(calls.map(([, next]) => Number(next > 0)));
     const known = calls.filter(c => c[4] !== null);
     const last = data.growth[0].length - 1;
-    const run = walkForward(data.growth, months, {window: 756, cap: 0.4, safe: 0.02, kinds: ['max']}).max;
-    const tilted = run.months.flatMap((m, i) => hold(data.growth, tilt(m.w, assets.map(a => a[i][0]), assets.map(a => volBand(a[i][2])), 'Bull'), m.start, months[i + 1] ?? last));
+    const run = walkForward(data.growth, months, {window: 756, cap: 0.4, safe: 0.02, kinds: ['max', 'equal']});
+    const tilted = run.max.months.flatMap((m, i) => hold(data.growth, tilt(m.w, assets.map(a => a[i][0]), assets.map(a => a[i][5]), assets.map(a => volBand(a[i][2])), regimes[i]), m.start, months[i + 1] ?? last, 0.02));
     return {count: calls.length, right, up,
       bins: BINS.map(([lo, hi]) => { const inside = calls.filter(([p]) => p >= lo && p < hi); return {lo, hi, count: inside.length, up: mean(inside.map(c => Number(c[1] > 0)))}; }),
       garch: mean(known.map(c => Math.abs(c[2] - c[4]))), recent: mean(known.map(c => Math.abs(c[3] - c[4]))),
-      plain: run.delivered.sharpe, tilted: outcome(tilted, 0.02).sharpe};
+      plain: run.max.delivered, tilted: outcome(tilted, 0.02), passed: calls.filter(c => c[5]).length,
+      moods: Object.keys(MOOD).map(key => {
+        const swings = run.equal.months.filter((_, i) => regimes[i] === key).map(m => outcome(hold(data.growth, m.w, m.start, m.end), 0).vol);
+        return {key, count: swings.length, swing: mean(swings)};
+      })};
   }, [data]);
   return (
     <Section id="models" tone="wine" title="Do the prediction models help?" lede="Three models sit on top of the optimizer. Each saw only the three years before each month. This section always uses the starting rules: all 12 investments, a 40% limit and a safe 2%.">
@@ -31,7 +36,7 @@ export default function Models({data, ...loading}) {
             <h3>XGBoost: will tomorrow be up?</h3>
             <p className="big">{pct(facts.right)} right</p>
             <p>Always saying “up” would have been right {pct(facts.up)} of the time over the same {n(facts.count)} calls. {facts.right < facts.up ? 'This pattern-finding model did no better than that.' : ''}</p>
-            <p className="note">The calls cover {data.models.months.length} days across {data.assets.length} investments that often move together. The app’s code also leaves roughly the latest six months out of the model’s training.</p>
+            <p className="note">The calls cover {data.models.months.length} days across {data.assets.length} investments that often move together. The engine tests each model on past days first, and only uses it if it beat “always up” there. That happened in {n(facts.passed)} of the {n(facts.count)} cases.</p>
           </div>
           <div className="scroll" tabIndex={0} role="region" aria-label="How often the next day was up, by the model’s stated chance">
             <table className="bins">
@@ -58,15 +63,17 @@ export default function Models({data, ...loading}) {
         </div>
         <div className="model">
           <div>
-            <h3>Hidden Markov model: what mood is the market in?</h3>
-            <p className="big">No effect</p>
+            <h3>Hidden Markov model: what state is the market in?</h3>
+            <p className="big">Spots rough markets</p>
+            <p>It sorts the market into three states. The rougher the state it named, the more an equal split swung over the next month. It says little about returns.</p>
+            <p className="note">The engine keeps everything invested in a bull market, 95% in high volatility and 90% in a bear market. The rest waits in cash.</p>
           </div>
-          <div className="prose">
-            <p>It sorts days into bull, bear and high volatility, and the engine then trims every holding by the same share. Scaling the total back to 100% undoes the trim, so all three moods give identical weights.</p>
-            <p>The names also mislead. The state called “high volatility” is only the one with the middle return. In {data.models.facts.regimeMislabelled} of {data.models.facts.regimeChecks} checks, another state was more volatile.</p>
-          </div>
+          <div><dl className="errors">
+            {facts.moods.map(m => (
+              <div key={m.key} className="ours"><dt>{MOOD[m.key]} <span>{m.count} months</span></dt><dd><i style={{width: `calc((100% - 4em) * ${m.swing / 0.25})`}} aria-hidden="true" /><b>{pct(m.swing, 0)}</b></dd></div>))}
+          </dl><p className="note">Average yearly swing in the month after each label.</p></div>
         </div>
-        <p className="model-sum">With all three switched on, the best Sharpe mix delivered <b>{num(facts.tilted)}</b> instead of <b>{num(facts.plain)}</b>. One gap that small, on one set of investments, is not evidence that they work. The adjusted mix can also break the 40% limit.</p>
+        <p className="model-sum">With all three switched on, the best Sharpe mix delivered <b>{num(facts.tilted.sharpe)}</b> instead of <b>{num(facts.plain.sharpe)}</b>, and its worst fall was {pct(facts.tilted.worst, 0)} instead of {pct(facts.plain.worst, 0)}. One small gap, on one set of investments, is not evidence that they work.</p>
       </>}
     </Section>
   );

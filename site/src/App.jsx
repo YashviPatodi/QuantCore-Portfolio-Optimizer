@@ -79,7 +79,7 @@ export default function App() {
         <Month test={test} at={at} setAt={setAt} rules={rules} {...loading} />
         <Signals test={test} at={at} setAt={setAt} {...loading} />
         <Models data={data} {...loading} />
-        <Limits test={test} facts={data?.models.facts} />
+        <Limits test={test} />
       </AppShell>
       <Footer />
     </>

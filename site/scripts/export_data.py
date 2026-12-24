@@ -38,7 +38,7 @@ def models(asset):
         g = ml_engine.garch_vol_forecast(window.pct_change().dropna(), asset)
         ahead = daily.iloc[i + 1:i + 11]
         out.append([x["p_up"], round(float(daily.iloc[i + 1]), 6), g["forecast_vol_10d"], g["current_vol"],
-                    round(float(ahead.std() * 252 ** 0.5 * 100), 2) if len(ahead) == 10 else None])
+                    round(float(ahead.std() * 252 ** 0.5 * 100), 2) if len(ahead) == 10 else None, int(x["beats_baseline"])])
     return asset, out
 
 
@@ -78,26 +78,23 @@ def parity():
         walk[name] = {"promised": float(np.mean(promised)), "delivered": float((d.mean() * 252 - 0.02) / (d.std(ddof=1) * 252 ** 0.5)),
                       "growth": float(np.prod(1 + d)), "days": len(d)}
     base = np.array([0.4, 0.3, 0.2, 0.1])
-    adjust = [{"p": p, "vol": v, "regime": r, "want": ml_engine.adjust_weights(
-        list("abcd"), base, {k: {"p_up": q} for k, q in zip("abcd", p)}, {k: {"vol_regime": q} for k, q in zip("abcd", v)}, r)}
-        for p, v in (([.7, .3, .5, .5], ["High", "Low", "Medium", "High"]), ([.61, .39, .6, .4], ["Low"] * 4))
+    adjust = [{"p": p, "ok": ok, "vol": v, "regime": r, "want": ml_engine.adjust_weights(
+        list("abcd"), base, {k: {"p_up": q, "beats_baseline": bool(t)} for k, q, t in zip("abcd", p, ok)},
+        {k: {"vol_regime": q} for k, q in zip("abcd", v)}, r)}
+        for p, ok, v in (([.7, .3, .5, .5], [1, 1, 1, 1], ["High", "Low", "Medium", "High"]),
+                         ([.61, .39, .6, .4], [1, 0, 1, 1], ["Low"] * 4),
+                         ([.9, .9, .1, .1], [1, 1, 1, 0], ["Low"] * 4))
         for r in ("Bull", "Bear", "HighVol", "UNKNOWN")]
     return {"cases": cases, "walk": walk, "adjust": adjust}
 
 
-def facts():
-    """Checks on the engine itself, quoted on the site."""
-    ends, returns, wrong = month_ends(), PRICES.pct_change(), 0
-    for i in ends[::6]:
+def regimes(ends):
+    """Market regime at each month end, from the three years before it."""
+    out, returns = [], PRICES.pct_change().mean(axis=1)
+    for i in ends:
         with contextlib.redirect_stdout(io.StringIO()):
-            stats = ml_engine.detect_regime(returns.iloc[i - WINDOW + 1:i + 1].mean(axis=1))["state_stats"]
-        wrong += stats["HighVol"]["volatility"] < max(s["volatility"] for s in stats.values())
-    o = engine(ASSETS, ends[-1])
-    targets = np.linspace(o.mean_returns.min(), o.mean_returns.max(), 50)
-    failed = sum(not o.minimize_volatility(t).success for t in targets)
-    two = engine(ASSETS[:2], ends[-1]).maximize_sharpe()
-    return {"regimeChecks": len(ends[::6]), "regimeMislabelled": int(wrong), "frontierPoints": 50,
-            "frontierFailed": int(failed), "twoAssetTotal": round(float(two.x.sum()), 3)}
+            out.append(ml_engine.detect_regime(returns.iloc[i - WINDOW + 1:i + 1])["current_regime"])
+    return out
 
 
 def main():
@@ -106,16 +103,19 @@ def main():
         return
     with ProcessPoolExecutor(4) as pool:
         jobs = [pool.submit(models, a) for a in ASSETS]
-        test, fact = pool.submit(parity), pool.submit(facts)
+        test, ends = pool.submit(parity), month_ends()
+        moods = [pool.submit(regimes, ends[k::2]) for k in range(2)]
         signals = dict(j.result() for j in jobs)
-        test, fact = test.result(), fact.result()
+        test = test.result()
+        mood = [None] * len(ends)
+        mood[0::2], mood[1::2] = moods[0].result(), moods[1].result()
     write = lambda path, data: (path.parent.mkdir(parents=True, exist_ok=True),
                                 path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8"))
     write(SITE / "public/data/prices.json", {"dates": [d.strftime("%Y-%m-%d") for d in PRICES.index], "assets": ASSETS,
                                              "growth": [PRICES[a].tolist() for a in ASSETS]})
-    write(SITE / "public/data/signals.json", {"months": month_ends(), "assets": [signals[a] for a in ASSETS], "facts": fact})
+    write(SITE / "public/data/signals.json", {"months": ends, "assets": [signals[a] for a in ASSETS], "regimes": mood})
     write(FIXTURE, test)
-    print(test["walk"], fact)
+    print(test["walk"], {m: mood.count(m) for m in set(mood)})
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 from scipy.optimize import minimize
-from ml_engine import run_ml_analysis
+from ml_engine import holding_limit, run_ml_analysis
 
 def _flatten_yf_columns(df):
     """Flatten MultiIndex columns returned by yfinance >= 1.2.0.
@@ -206,6 +206,19 @@ class PortfolioOptimizer:
         sharpe = (ret - self.risk_free_rate) / vol
         return ret, vol, sharpe
 
+    @staticmethod
+    def _solved(result):
+        if not result.success:
+            raise ValueError(f"The optimizer found no valid portfolio: {result.message}")
+        return result
+
+    def notes(self):
+        """Plain-language warnings about how the rules were applied."""
+        n = len(self.tickers)
+        if holding_limit(n) < 1:
+            return []
+        return [f"The 40% limit on each holding needs at least three assets. With {n}, it has been lifted."]
+
     def minimize_volatility(self, target_return=None):
         num_assets = len(self.tickers)
         constraints = [{'type': 'eq', 'fun': lambda x: np.sum(x) - 1}]
@@ -213,8 +226,8 @@ class PortfolioOptimizer:
         if target_return is not None:
             constraints.append({'type': 'eq', 'fun': lambda x: np.dot(x, self.mean_returns) - target_return})
             
-        # Diversification constraint: max 40% per asset
-        bounds = tuple((0, 0.4) for asset in range(num_assets))
+        # Diversification constraint: max 40% per asset, when there are enough assets to allow it
+        bounds = tuple((0, holding_limit(num_assets)) for asset in range(num_assets))
         initial_guess = num_assets * [1. / num_assets,]
         
         def vol_func(weights):
@@ -226,8 +239,8 @@ class PortfolioOptimizer:
     def maximize_sharpe(self):
         num_assets = len(self.tickers)
         constraints = ({'type': 'eq', 'fun': lambda x: np.sum(x) - 1})
-        # Diversification constraint: max 40% per asset
-        bounds = tuple((0, 0.4) for asset in range(num_assets))
+        # Diversification constraint: max 40% per asset, when there are enough assets to allow it
+        bounds = tuple((0, holding_limit(num_assets)) for asset in range(num_assets))
         initial_guess = num_assets * [1. / num_assets,]
 
         def neg_sharpe(weights):
@@ -238,16 +251,27 @@ class PortfolioOptimizer:
         return result
 
     def calculate_efficient_frontier(self, points=50):
-        min_ret = self.mean_returns.min()
-        max_ret = self.mean_returns.max()
-        target_returns = np.linspace(min_ret, max_ret, points)
-        frontier_volatility = []
-        
-        for ret in target_returns:
+        """Lowest risk for each return, from the calmest portfolio up to the highest return the limit allows."""
+        calmest = self._solved(self.minimize_volatility())
+        lowest = float(np.dot(calmest.x, self.mean_returns))
+
+        # Highest reachable return: fill the best assets up to the limit, in order
+        limit, left, highest = holding_limit(len(self.tickers)), 1.0, 0.0
+        for asset_return in sorted(self.mean_returns, reverse=True):
+            share = min(limit, left)
+            highest += share * asset_return
+            left -= share
+
+        if highest - lowest < 1e-9:
+            return [lowest], [float(calmest.fun)]
+
+        frontier = [(lowest, float(calmest.fun))]
+        for ret in np.linspace(lowest, highest, points)[1:]:
             res = self.minimize_volatility(ret)
-            frontier_volatility.append(res.fun)
-            
-        return target_returns.tolist(), frontier_volatility
+            if res.success:  # never draw a portfolio that cannot be held
+                frontier.append((float(ret), float(res.fun)))
+        returns, volatility = zip(*frontier)
+        return list(returns), list(volatility)
 
     def monte_carlo_simulation(self, num_portfolios=2000):
         results = np.zeros((3, num_portfolios))
@@ -375,11 +399,11 @@ class PortfolioOptimizer:
             print(f"[DEBUG] No valid manual_weights received. Provided: {manual_weights}")
         
         # Min Volatility Portfolio
-        min_vol_res = self.minimize_volatility()
+        min_vol_res = self._solved(self.minimize_volatility())
         min_vol_ret, min_vol_std, min_vol_sharpe = self.get_portfolio_stats(min_vol_res.x)
         
         # Max Sharpe Portfolio
-        max_sharpe_res = self.maximize_sharpe()
+        max_sharpe_res = self._solved(self.maximize_sharpe())
         max_sharpe_ret, max_sharpe_std, max_sharpe_sharpe = self.get_portfolio_stats(max_sharpe_res.x)
         
         # Efficient Frontier
@@ -448,6 +472,7 @@ class PortfolioOptimizer:
 
         return {
             "tickers": self.tickers,
+            "notes": self.notes(),
             "period": {
                 "start": self.data.index[0].strftime('%Y-%m-%d'),
                 "end": self.data.index[-1].strftime('%Y-%m-%d'),
