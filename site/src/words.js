@@ -1,0 +1,11 @@
+export const COLOUR = {AAPL: '#1f3a8a', MSFT: '#3b6fd1', GOOGL: '#8fb0ec', AMZN: '#5b3fa0', TSLA: '#ab92e3', JPM: '#0f5c56', JNJ: '#43a08d', XOM: '#74260f', KO: '#c9411f', DIS: '#f08e62', GLD: '#e0a613', TLT: '#998c93'};
+export const NAME = {AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Google', AMZN: 'Amazon', TSLA: 'Tesla', JPM: 'JPMorgan', JNJ: 'Johnson & Johnson', XOM: 'ExxonMobil', KO: 'Coca-Cola', DIS: 'Disney', GLD: 'Gold', TLT: 'US long bonds'};
+export const KIND = {max: 'Best Sharpe', min: 'Lowest risk', equal: 'Equal split'};
+const minus = text => (/[1-9]/.test(text) ? text.replace('-', '−') : text.replace('-', ''));
+export const pct = (v, d = 1) => minus(`${(v * 100).toFixed(d)}%`);
+export const change = (v, d = 1) => (v > 0 && /[1-9]/.test(pct(v, d)) ? '+' : '') + pct(v, d);
+export const num = (v, d = 2) => minus(v.toFixed(d));
+export const n = v => v.toLocaleString('en-GB');
+const date = (text, options) => new Date(`${text}T00:00Z`).toLocaleDateString('en-GB', {timeZone: 'UTC', ...options});
+export const month = text => date(text, {month: 'long', year: 'numeric'});
+export const day = text => date(text, {day: 'numeric', month: 'long', year: 'numeric'});

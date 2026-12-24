@@ -4,6 +4,11 @@ QuantCore is an advanced, production-grade financial portfolio optimization engi
 
 It uses a multi-layered predictive architecture to forecast asset returns, evaluate market regimes, and project volatility, delivering optimal asset allocations under changing market conditions.
 
+**[Try it in your browser](https://yashvipatodi.github.io/QuantCore-Portfolio-Optimizer/)**: rerun the
+optimizer month by month on nine years of prices it had not seen, and compare what it promised with
+what it delivered. The site is in `site/` and runs a JavaScript port of the optimizer, tested against
+this one.
+
 ---
 
 ## 🚀 Key Features

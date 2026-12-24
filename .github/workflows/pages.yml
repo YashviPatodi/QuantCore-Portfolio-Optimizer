@@ -1,0 +1,46 @@
+name: Website
+# Reruns the Python optimizer on the committed prices, checks the browser port
+# against it, then publishes site/ to GitHub Pages.
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'backend/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: pip install numpy==2.2.6 pandas==2.3.1 scipy==1.16.0 scikit-learn==1.7.1 xgboost==3.2.0 hmmlearn==0.3.3 arch==8.0.0 yfinance==1.2.0
+      - run: npm ci
+        working-directory: site
+      - run: npm run parity
+        working-directory: site
+      - run: npm test
+        working-directory: site
+      - run: npm run build
+        working-directory: site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
