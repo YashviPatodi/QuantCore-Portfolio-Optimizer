@@ -25,6 +25,8 @@ export default function App() {
   const [rules, setRules] = useState(START);
   const [at, setAt] = useState(48);
   const [menu, setMenu] = useState(false);
+  // Fetch the phone menu's code now. Left alone, it is only fetched on the first tap, which feels broken on a slow connection.
+  useEffect(() => { import('@astryxdesign/core/MobileNav').then(m => m.MobileNav, () => {}); }, []);
   useEffect(() => {
     const close = () => setMenu(false);
     window.addEventListener('popstate', close);
