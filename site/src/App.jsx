@@ -7,7 +7,6 @@ import Loom from './sections/Loom.jsx';
 import Growth from './sections/Growth.jsx';
 import Month from './sections/Month.jsx';
 import Signals from './sections/Signals.jsx';
-import Models from './sections/Models.jsx';
 import {Footer} from './sections/Footer.jsx';
 
 export const REPO = 'https://github.com/YashviPatodi/QuantCore-Portfolio-Optimizer';
@@ -68,7 +67,6 @@ export default function App() {
       <TopNavItem label="Growth" href="#growth" />
       <TopNavItem label="One month" href="#month" />
       <TopNavItem label="Signals" href="#signals" />
-      <TopNavItem label="Models" href="#models" />
     </TopNav>
   );
   const loading = {failed, onRetry: fetchData};
@@ -79,7 +77,6 @@ export default function App() {
         <Growth test={test} rules={rules} {...loading} />
         <Month test={test} at={at} setAt={setAt} rules={rules} {...loading} />
         <Signals test={test} at={at} setAt={setAt} {...loading} />
-        <Models data={data} {...loading} />
       </AppShell>
       <Footer />
     </>

@@ -46,6 +46,20 @@ A strong past record did not carry over: the optimizer trailed a plain equal spl
 
 ---
 
+### Do the prediction models help?
+
+Each model saw only the three years before each month, with the 40% limit and a safe rate of 2%.
+
+| Model | Result | Compared with |
+| --- | --- | --- |
+| XGBoost, next-day direction | 51.6% right over 1,284 calls | 53.9% for always saying "up" |
+| GARCH, 10-day volatility | off by 9.3 points on average | 10.1 for repeating the last 20 days |
+| Hidden Markov Model, market state | equal split swung 12% a year after "bull", 16% after "bear", 22% after "high volatility" | |
+
+With all three switched on, the maximum Sharpe portfolio delivered a Sharpe ratio of 0.69 instead of 0.65, and its worst fall was 35% instead of 41%. One small gap on one set of assets is not evidence that they work.
+
+---
+
 ## 🛠️ Tech Stack
 
 ### Frontend
